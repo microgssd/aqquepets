@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addMessage, getMessages, touchSession } from "@/lib/chatStore";
-import { sendToOwner, tagFor } from "@/lib/telegram";
+import { repliesFromTelegram, sendToOwner, tagFor, telegramConfigured } from "@/lib/telegram";
+import { hasDb } from "@/lib/db";
 import { clientInfo } from "@/lib/request";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +13,14 @@ export async function GET(req: NextRequest) {
   const session = req.nextUrl.searchParams.get("session") || "";
   const after = Number(req.nextUrl.searchParams.get("after") || 0);
   if (!SESSION_OK.test(session)) return NextResponse.json({ messages: [] });
-  const messages = await getMessages(session, Number.isFinite(after) ? after : 0);
-  return NextResponse.json({ messages });
+  const since = Number.isFinite(after) ? after : 0;
+  let messages = await getMessages(session, since);
+  // No database: replies live in Telegram, so read them from there on every check.
+  if (!hasDb() && telegramConfigured()) {
+    const replies = (await repliesFromTelegram(session).catch(() => [])).filter((m) => m.ts > since);
+    messages = [...messages, ...replies].sort((a, b) => a.ts - b.ts);
+  }
+  return NextResponse.json({ messages }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(req: NextRequest) {
