@@ -65,10 +65,12 @@ export function ChatWidget() {
   const poll = useCallback(async () => {
     if (!session) return;
     try {
-      const r = await fetch(`/api/chat?session=${session}&after=${lastTs.current}`, { cache: "no-store" });
+      const r = await fetch(`/api/chat?session=${session}&after=${Math.max(0, lastTs.current - 2000)}`, { cache: "no-store" });
       const { messages } = (await r.json()) as { messages: Msg[] };
       if (messages?.length) {
-        lastTs.current = messages[messages.length - 1].ts;
+        // Track only replies, so a visitor message sent meanwhile can never hide a reply.
+        const agentTs = messages.filter((m) => m.from === "agent").map((m) => m.ts);
+        if (agentTs.length) lastTs.current = Math.max(lastTs.current, ...agentTs);
         setMsgs((prev) => {
           const seen = new Set(prev.map((m) => `${m.ts}-${m.from}`));
           return [...prev, ...messages.filter((m) => !seen.has(`${m.ts}-${m.from}`))];
@@ -101,6 +103,9 @@ export function ChatWidget() {
         body: JSON.stringify({ session, text: t, page: pathname }),
       });
       if (!r.ok) throw new Error();
+      const { ts } = (await r.json()) as { ts: number };
+      // Show the visitor's message straight away (same key as the server copy, so no duplicates).
+      setMsgs((prev) => (prev.some((m) => m.ts === ts && m.from === "visitor") ? prev : [...prev, { from: "visitor", text: t, ts }]));
       setText("");
       await poll();
     } catch {
